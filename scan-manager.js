@@ -47,6 +47,10 @@
           }
         }
         this.scanSession.matchedFields = new Set();
+        this.scanSession.autoPrintStarted = false;
+        this.scanSession.printingLabels = false;
+        this.scanSession.printedBarcode1 = false;
+        this.scanSession.printedBarcode2 = false;
         // clear any manual active selection
         this.scanSession._manualActive = null;
         // scan sequence tracking
@@ -617,129 +621,69 @@
       }
     },
 
-    // Create and show a final-pass modal with barcode generation and green proceed button
-    _ensureFinalPassModalExists: function () {
-      try {
-        if (document.getElementById('final-pass-modal')) return;
-        const overlay = document.createElement('div');
-        overlay.id = 'final-pass-modal';
-        overlay.style.position = 'fixed';
-        overlay.style.left = '0';
-        overlay.style.top = '0';
-        overlay.style.width = '100%';
-        overlay.style.height = '100%';
-        overlay.style.zIndex = 100000;
-        overlay.style.display = 'none';
-        overlay.style.alignItems = 'center';
-        overlay.style.justifyContent = 'center';
-        overlay.style.background = 'rgba(0,0,0,0.45)';
-        overlay.style.overflowY = 'auto';
+    // Modal UI disabled — simple full-screen overlay with loader during label printing.
+    _ensurePrintOverlayExists: function () {
+      if (document.getElementById('print-labels-overlay')) return;
+      const overlay = document.createElement('div');
+      overlay.id = 'print-labels-overlay';
+      overlay.style.position = 'fixed';
+      overlay.style.left = '0';
+      overlay.style.top = '0';
+      overlay.style.width = '100%';
+      overlay.style.height = '100%';
+      overlay.style.zIndex = '999999';
+      overlay.style.display = 'none';
+      overlay.style.alignItems = 'center';
+      overlay.style.justifyContent = 'center';
+      overlay.style.background = 'rgba(0,0,0,0.75)';
+      overlay.style.color = '#fff';
+      overlay.style.flexDirection = 'column';
+      overlay.style.gap = '12px';
 
-        const box = document.createElement('div');
-        box.style.maxWidth = '800px';
-        box.style.width = '90%';
-        box.style.margin = 'auto';
-        box.style.padding = '28px';
-        box.style.borderRadius = '12px';
-        box.style.textAlign = 'center';
-        box.style.background = 'linear-gradient(180deg,#003b2f,#006633)';
-        box.style.boxShadow = '0 8px 30px rgba(0,0,0,0.6)';
-        box.style.maxHeight = '90vh';
-        box.style.overflowY = 'auto';
+      const spinner = document.createElement('div');
+      spinner.style.width = '48px';
+      spinner.style.height = '48px';
+      spinner.style.border = '5px solid rgba(255,255,255,0.35)';
+      spinner.style.borderTopColor = '#fff';
+      spinner.style.borderRadius = '50%';
+      spinner.style.animation = 'print-labels-spin 0.8s linear infinite';
+      overlay.appendChild(spinner);
 
-        const msg = document.createElement('div');
-        msg.style.fontSize = '20px';
-        msg.style.fontWeight = '700';
-        msg.style.color = '#e8f5e9';
-        msg.style.marginBottom = '18px';
-        msg.textContent = 'SCAN COMPLETE: All Tests Passed!';
+      const text = document.createElement('div');
+      text.id = 'print-labels-overlay-text';
+      text.style.fontSize = '18px';
+      text.style.fontWeight = '700';
+      text.textContent = 'Printing labels...';
+      overlay.appendChild(text);
 
-        // Barcode container (will be populated on show)
-        const barcodeContainer = document.createElement('div');
-        barcodeContainer.id = 'final-pass-barcode-container';
-        barcodeContainer.style.margin = '20px 0';
-        barcodeContainer.style.height = '120px';
-        barcodeContainer.style.display = 'flex';
-        barcodeContainer.style.alignItems = 'stretch';
-        barcodeContainer.style.justifyContent = 'center';
-        barcodeContainer.style.background = '#ffffff';
-        barcodeContainer.style.borderRadius = '8px';
-        barcodeContainer.style.padding = '8px';
+      const spinnerStyle = document.createElement('style');
+      spinnerStyle.textContent = '@keyframes print-labels-spin { to { transform: rotate(360deg); } }';
+      document.head.appendChild(spinnerStyle);
 
-        // Buttons container
-        const buttonsContainer = document.createElement('div');
-        buttonsContainer.style.display = 'flex';
-        buttonsContainer.style.gap = '12px';
-        buttonsContainer.style.justifyContent = 'center';
-        buttonsContainer.style.flexWrap = 'wrap';
-        buttonsContainer.style.marginTop = '20px';
-
-        // (Save button removed — autosave will occur when multi-field pass completes)
-
-        // Print both generated barcode labels with the tested Windows printer mechanism
-        const printBtn = document.createElement('button');
-        printBtn.id = 'final-pass-print-btn';
-        printBtn.textContent = 'PRINT 2 BARCODE LABELS';
-        printBtn.style.background = 'linear-gradient(90deg,#1565c0,#42a5f5)';
-        printBtn.style.border = 'none';
-        printBtn.style.color = '#fff';
-        printBtn.style.fontSize = '16px';
-        printBtn.style.fontWeight = '900';
-        printBtn.style.padding = '12px 24px';
-        printBtn.style.borderRadius = '8px';
-        printBtn.style.cursor = 'pointer';
-        printBtn.addEventListener('click', () => {
-          try { this._onFinalPassPrint(printBtn); } catch (e) { console.error(e); }
-        });
-        buttonsContainer.appendChild(printBtn);
-
-        // Proceed button (green)
-        const btn = document.createElement('button');
-        btn.id = 'final-pass-proceed-btn';
-        btn.textContent = '✓ PROCEED TO NEXT SCAN';
-        btn.style.background = 'linear-gradient(90deg,#00c853,#66bb6a)';
-        btn.style.border = 'none';
-        btn.style.color = '#022';
-        btn.style.fontSize = '16px';
-        btn.style.fontWeight = '900';
-        btn.style.padding = '12px 24px';
-        btn.style.borderRadius = '8px';
-        btn.style.cursor = 'pointer';
-        btn.style.boxShadow = '0 6px 16px rgba(0,200,83,0.3)';
-        btn.style.transition = 'transform 0.2s ease';
-        btn.addEventListener('click', () => {
-          try { this._onFinalPassProceed(); } catch (e) { console.error(e); }
-        });
-        btn.addEventListener('mouseover', () => {
-          btn.style.transform = 'translateY(-2px)';
-        });
-        btn.addEventListener('mouseout', () => {
-          btn.style.transform = 'translateY(0)';
-        });
-
-        buttonsContainer.appendChild(btn);
-
-        box.appendChild(msg);
-        box.appendChild(barcodeContainer);
-        box.appendChild(buttonsContainer);
-        overlay.appendChild(box);
-        document.body.appendChild(overlay);
-      } catch (e) {
-        console.error('scanManager: failed creating final-pass modal', e);
-      }
+      document.body.appendChild(overlay);
     },
 
-    _showFinalPassModal: async function () {
+    // Print both labels silently and return to main screen (no modal / proceed UI).
+    _printLabelsAndComplete: async function () {
       try {
-        this._ensureFinalPassModalExists();
-        const modal = document.getElementById('final-pass-modal');
-        if (!modal) return;
-        // Always (re)generate/render barcode display so container is populated
-        try { await this._generateAndDisplayBarcode(); } catch (e) { /* non-fatal */ }
-        modal.style.display = 'flex';
-        const btn = document.getElementById('final-pass-proceed-btn');
-        try { if (btn) { if (window.safeFocus) window.safeFocus(btn); else btn.focus && btn.focus(); } } catch (e) {}
-      } catch (e) { console.error('scanManager._showFinalPassModal error', e); }
+        const session = this.scanSession;
+        if (!session) return;
+        if (!session.autoPrintStarted) {
+          session.autoPrintStarted = true;
+          this._ensurePrintOverlayExists();
+          const overlay = document.getElementById('print-labels-overlay');
+          const overlayText = document.getElementById('print-labels-overlay-text');
+          overlay.style.display = 'flex';
+          overlayText.textContent = 'Printing labels...';
+          await this._onFinalPassPrint(null);
+          overlay.style.display = 'none';
+        }
+        // Return to main screen / ready state for next scan
+        try { this._onFinalPassProceed(); } catch (e) { console.error('scanManager: proceed/reset error', e); }
+      } catch (e) {
+        try { document.getElementById('print-labels-overlay')?.style?.setProperty('display','none'); } catch (_e) {}
+        console.error('scanManager._printLabelsAndComplete error', e);
+      }
     },
 
     _generateAndDisplayBarcode: async function () {
@@ -837,14 +781,18 @@
             // Only override when real values exist (not NA / N/A / empty)
             if (custVal && custVal.toUpperCase() !== "NA" && custVal.toUpperCase() !== "N/A") {
               barcodeRecord1 = {
+                ...barcodeRecord1,
                 barcode: custVal,
                 barcodeFormatted: window.BarcodeGenerator.formatBarcode(custVal),
+                labelType: "customerKitPartcode",
               };
             }
             if (partVal && partVal.toUpperCase() !== "NA" && partVal.toUpperCase() !== "N/A") {
               barcodeRecord2 = {
+                ...barcodeRecord2,
                 barcode: partVal,
                 barcodeFormatted: window.BarcodeGenerator.formatBarcode(partVal),
+                labelType: "partCode",
               };
             }
           } catch (e) {
@@ -859,6 +807,18 @@
         // Get barcode container
         const container = document.getElementById('final-pass-barcode-container');
         if (!container) return;
+        const getLabelDateText = (rec) => {
+          if (!rec || rec.labelType !== "customerKitPartcode") return "";
+          const date = rec.scanDateTime ? new Date(rec.scanDateTime) : new Date();
+          if (Number.isNaN(date.getTime())) {
+            throw new Error("CustomerKitPartcode label has an invalid scan date.");
+          }
+          return date.toLocaleDateString("en-GB", {
+            day: "2-digit",
+            month: "2-digit",
+            year: "2-digit",
+          });
+        };
         // Display two barcodes + human-readable text
         if (typeof JsBarcode !== 'undefined') {
           container.innerHTML = '';
@@ -879,13 +839,15 @@
             block.style.justifyContent = 'center';
             block.style.flex = '1 1 50%';
             block.style.height = '100%';
+            block.style.boxSizing = 'border-box';
             block.style.background = '#fff';
             block.style.borderRadius = '6px';
             block.style.padding = '6px';
 
+            const labelDateText = getLabelDateText(rec);
             const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             svg.style.width = '100%';
-            svg.style.height = '80%';
+            svg.style.height = labelDateText ? '52%' : '70%';
             svg.style.display = 'block';
             block.appendChild(svg);
 
@@ -897,6 +859,17 @@
             textEl.style.color = '#022';
             textEl.textContent = rec.barcodeFormatted || rec.barcode;
             block.appendChild(textEl);
+
+            if (labelDateText) {
+              const dateEl = document.createElement('div');
+              dateEl.style.marginTop = '2px';
+              dateEl.style.fontFamily = 'Arial, sans-serif';
+              dateEl.style.fontSize = '13px';
+              dateEl.style.fontWeight = '700';
+              dateEl.style.color = '#022';
+              dateEl.textContent = labelDateText;
+              block.appendChild(dateEl);
+            }
 
             // render barcode
             try {
@@ -928,74 +901,129 @@
         }
 
         // Fallback: show barcode as text only (no metadata)
-        const fallbackHtml = `
-          <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 100%;">
-            <div style="
-              font-family: monospace;
-              font-size: 32px;
-              font-weight: bold;
-              color: #000;
-              letter-spacing: 4px;
-              text-align: center;
-            ">${window.BarcodeGenerator.formatBarcode(barcodeRecord1.barcode)}</div>
-            <div style="
-              font-family: monospace;
-              font-size: 32px;
-              font-weight: bold;
-              color: #000;
-              letter-spacing: 4px;
-              text-align: center;
-              margin-top: 12px;
-            ">${window.BarcodeGenerator.formatBarcode(barcodeRecord2.barcode)}</div>
-          </div>
-        `;
-        container.innerHTML = fallbackHtml;
+        const fallbackWrapper = document.createElement('div');
+        fallbackWrapper.style.display = 'flex';
+        fallbackWrapper.style.flexDirection = 'row';
+        fallbackWrapper.style.alignItems = 'center';
+        fallbackWrapper.style.justifyContent = 'center';
+        fallbackWrapper.style.width = '100%';
+        fallbackWrapper.style.height = '100%';
+
+        const makeFallbackBlock = (rec) => {
+          const block = document.createElement('div');
+          block.style.display = 'flex';
+          block.style.flexDirection = 'column';
+          block.style.alignItems = 'center';
+          block.style.justifyContent = 'center';
+          block.style.flex = '1 1 50%';
+
+          const value = document.createElement('div');
+          value.style.fontFamily = 'monospace';
+          value.style.fontSize = '24px';
+          value.style.fontWeight = 'bold';
+          value.style.color = '#000';
+          value.style.textAlign = 'center';
+          value.textContent = rec.barcodeFormatted || rec.barcode;
+          block.appendChild(value);
+
+          const labelDateText = getLabelDateText(rec);
+          if (labelDateText) {
+            const date = document.createElement('div');
+            date.style.marginTop = '4px';
+            date.style.fontFamily = 'Arial, sans-serif';
+            date.style.fontSize = '13px';
+            date.style.fontWeight = '700';
+            date.textContent = labelDateText;
+            block.appendChild(date);
+          }
+          return block;
+        };
+
+        fallbackWrapper.appendChild(makeFallbackBlock(barcodeRecord1));
+        fallbackWrapper.appendChild(makeFallbackBlock(barcodeRecord2));
+        container.replaceChildren(fallbackWrapper);
 
       } catch (e) {
         console.error('scanManager._generateAndDisplayBarcode error', e);
       }
     },
 
+    // Hide any in-progress print overlay (no modal left to close).
     _hideFinalPassModal: function () {
       try {
-        const modal = document.getElementById('final-pass-modal');
-        if (modal) modal.style.display = 'none';
+        const overlay = document.getElementById('print-labels-overlay');
+        if (overlay) overlay.style.display = 'none';
       } catch (e) { console.error('scanManager._hideFinalPassModal error', e); }
     },
 
     _onFinalPassPrint: async function (button) {
+      const session = this.scanSession;
+      if (session && session.printingLabels) return false;
+      if (session) session.printingLabels = true;
+
+      const printOverlay = document.getElementById('final-pass-print-overlay');
+      const overlayText = document.getElementById('final-pass-print-overlay-text');
+      const printStatus = document.getElementById('final-pass-print-status');
+      const proceedButton = document.getElementById('final-pass-proceed-btn');
+
+      if (printOverlay) printOverlay.style.display = 'flex';
+      if (proceedButton) proceedButton.disabled = true;
+
       try {
         const barcodeRecord1 = this.scanSession.generatedBarcode1 || this.scanSession.generatedBarcode;
         const barcodeRecord2 = this.scanSession.generatedBarcode2 || barcodeRecord1;
         if (!barcodeRecord1) {
-          console.error('scanManager: no barcodes available for printing');
-          return;
+          throw new Error('No barcode labels are available to print.');
         }
         if (typeof window.BarcodeDisplay === 'undefined' || typeof window.BarcodeDisplay.printBarcode !== 'function') {
-          window.print();
-          return;
+          throw new Error('The barcode printer is unavailable.');
         }
 
         if (button) {
           button.disabled = true;
-          button.textContent = 'PRINTING 1 OF 2...';
         }
-        const printed1 = await window.BarcodeDisplay.printBarcode(barcodeRecord1.barcode, {
-          dateTime: barcodeRecord1.scanDateTime
-        });
-        if (!printed1) throw new Error('First barcode label failed');
-        if (button) button.textContent = 'PRINTING 2 OF 2...';
-        const printed2 = await window.BarcodeDisplay.printBarcode(barcodeRecord2.barcode, {
-          dateTime: barcodeRecord2.scanDateTime
-        });
-        if (!printed2) throw new Error('Second barcode label failed');
-        if (button) button.textContent = '2 LABELS PRINTED';
+        const labels = [
+          { record: barcodeRecord1, printedKey: 'printedBarcode1' },
+          { record: barcodeRecord2, printedKey: 'printedBarcode2' },
+        ];
+        for (let index = 0; index < labels.length; index += 1) {
+          const label = labels[index];
+          if (session && session[label.printedKey]) continue;
+          if (overlayText) overlayText.textContent = `Printing label ${index + 1} of 2...`;
+          const printed = await window.BarcodeDisplay.printBarcode(label.record.barcode, {
+            dateTime: label.record.scanDateTime,
+            includeDate: label.record.labelType === 'customerKitPartcode',
+          });
+          if (!printed) throw new Error(`Label ${index + 1} failed to print.`);
+          if (session) session[label.printedKey] = true;
+        }
 
-      } catch (e) {
-        console.error('scanManager._onFinalPassPrint error', e);
-        if (button) button.textContent = 'PRINT FAILED - RETRY';
+        if (printStatus) {
+          printStatus.textContent = 'Both barcode labels printed.';
+          printStatus.style.color = '#b9f6ca';
+        }
+        if (button) {
+          button.textContent = '2 LABELS PRINTED';
+          button.style.display = 'none';
+        }
+        return true;
+
+      } catch (error) {
+        console.error('scanManager._onFinalPassPrint error', error);
+        if (printStatus) {
+          printStatus.textContent = `Auto-print failed: ${error.message} Check the printer, then retry.`;
+          printStatus.style.color = '#ffe082';
+        }
+        if (button) {
+          button.textContent = 'RETRY PRINT 2 LABELS';
+          button.style.display = 'inline-block';
+        }
+        return false;
       } finally {
         if (button) button.disabled = false;
+        if (proceedButton) proceedButton.disabled = false;
+        if (printOverlay) printOverlay.style.display = 'none';
+        if (session) session.printingLabels = false;
       }
     },
 
@@ -1067,6 +1095,7 @@
 
     _onFinalPassProceed: function () {
       try {
+        if (this.scanSession && this.scanSession.printingLabels) return;
         // Hide modal
         this._hideFinalPassModal();
         // Clear any failure record box from previous failed scans
@@ -1079,6 +1108,10 @@
         // Clear previously generated barcodes so next session generates fresh ones
         this.scanSession.generatedBarcode1 = null;
         this.scanSession.generatedBarcode2 = null;
+        this.scanSession.autoPrintStarted = false;
+        this.scanSession.printingLabels = false;
+        this.scanSession.printedBarcode1 = false;
+        this.scanSession.printedBarcode2 = false;
         // Re-init session target to allow next scan to pick up fresh target (if selection changed)
         try { this.startSessionForCurrentPart(); } catch (e) {}
         // Update UI to show ready/pending first field
@@ -1396,7 +1429,7 @@
 
             // Preserve passed highlights briefly, then show proceed modal so operator can continue
             try { this._updatePanelStatus(); } catch (e) {}
-            try { await this._showFinalPassModal(); } catch (e) { console.error('failed to show final-pass modal', e); }
+            try { await this._printLabelsAndComplete(); } catch (e) { console.error('failed to print labels and proceed', e); }
             return;
           }
 
