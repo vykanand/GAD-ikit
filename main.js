@@ -197,12 +197,12 @@ const defaultPrintTestConfig = {
   mediaHeightMm: 14.986,
   borderMarginMm: 0.75,
   autoFit: false,
-  moduleDots: 3,
+  moduleDots: 4,
   barHeightPercent: 100,
   offsetXmm: 0,
   offsetYmm: 0,
-  applyDarkness: false,
-  darknessLevel: 9
+  applyDarkness: true,
+  darknessLevel: 12
 };
 
 function getPrintTestConfigPath() {
@@ -399,6 +399,14 @@ async function printBarcode(data, webContents) {
     if (!data || typeof data !== 'object') throw new Error('Invalid barcode print request');
     const savedConfig = readPrintTestConfig();
     const { barcode } = data;
+    if (data.includeDate !== undefined && typeof data.includeDate !== 'boolean') {
+      throw new Error('Invalid barcode date visibility setting');
+    }
+    if (data.labelDate !== undefined &&
+        (data.includeDate !== true || typeof data.labelDate !== 'string' ||
+         !/^\d{2}\/\d{2}\/\d{2}$/.test(data.labelDate))) {
+      throw new Error('Invalid barcode label date');
+    }
     const printerName = data.printerName ?? savedConfig.printerName;
     const mediaWidthMm = data.mediaWidthMm ?? savedConfig.mediaWidthMm;
     const mediaHeightMm = data.mediaHeightMm ?? savedConfig.mediaHeightMm;
@@ -473,6 +481,11 @@ async function printBarcode(data, webContents) {
       '-AllowOtherPrinter',
       '-Print',
     ];
+    if (data.includeDate === false) {
+      powershellArgs.push('-NoDate');
+    } else if (data.labelDate) {
+      powershellArgs.push('-LabelDate', data.labelDate);
+    }
     if (autoFit) powershellArgs.push('-AutoFit');
     if (applyDarkness) powershellArgs.push('-DarknessLevel', String(darknessLevel));
     const { stdout } = await execFileAsync('powershell.exe', powershellArgs, {
