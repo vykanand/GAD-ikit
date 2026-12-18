@@ -202,7 +202,7 @@ const defaultPrintTestConfig = {
   offsetXmm: 0,
   offsetYmm: 0,
   applyDarkness: true,
-  darknessLevel: 12
+  darknessLevel: 14
 };
 
 function getPrintTestConfigPath() {
