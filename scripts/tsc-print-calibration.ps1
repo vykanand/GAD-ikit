@@ -21,11 +21,13 @@ param(
   [int]$ExpectedDpiX,
   [int]$ExpectedDpiY,
   [int]$DarknessLevel = -1,
+  [string]$LabelDate,
   [switch]$AllowOtherPrinter,
   [string]$ConfigPath = (Join-Path $env:APPDATA 'gad-qr-scanner\print-test-settings.json'),
   [switch]$Inspect,
   [switch]$Print,
-  [switch]$SaveApproved
+  [switch]$SaveApproved,
+  [switch]$NoDate
 )
 
 Set-StrictMode -Version Latest
@@ -34,6 +36,12 @@ $ErrorActionPreference = 'Stop'
 $actionCount = [int]$Inspect.IsPresent + [int]$Print.IsPresent + [int]$SaveApproved.IsPresent
 if ($actionCount -ne 1) {
   throw 'Choose exactly one action: -Inspect, -Print, or -SaveApproved.'
+}
+if ($NoDate -and $LabelDate) {
+  throw 'Do not specify -LabelDate when -NoDate is used.'
+}
+if ($LabelDate -and $LabelDate -notmatch '^\d{2}/\d{2}/\d{2}$') {
+  throw 'Label date must use dd/MM/yy format.'
 }
 
 Add-Type -AssemblyName System.Drawing
@@ -342,17 +350,23 @@ $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::None
 $graphics.Clear([System.Drawing.Color]::White)
 $black = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::Black)
 
-# Human-readable text under the barcode: CustomerKitPartcode on left, date on right
-$codeFont = [System.Drawing.Font]::new('Arial', 7, [System.Drawing.FontStyle]::Bold)
+# Human-readable text under the barcode; -NoDate omits the date for PartCode labels.
+$codeFont = [System.Drawing.Font]::new('Arial Black', 8, [System.Drawing.FontStyle]::Bold)
 $partCodeText = $barcode
-$dateText = (Get-Date -Format "dd/MM/yy")
-
 $partCodeSize = $graphics.MeasureString($partCodeText, $codeFont)
-$dateSize = $graphics.MeasureString($dateText, $codeFont)
+$dateText = ''
+$dateWidth = 0
+$textLineHeight = $partCodeSize.Height
+if (-not $NoDate) {
+  $dateText = if ($LabelDate) { $LabelDate } else { Get-Date -Format 'dd/MM/yy' }
+  $dateSize = $graphics.MeasureString($dateText, $codeFont)
+  $dateWidth = [int][Math]::Ceiling($dateSize.Width)
+  $textLineHeight = [Math]::Max($textLineHeight, $dateSize.Height)
+}
 
 # Reserve space for text so barcode never overlaps it.
 $textPadDots = 4
-$textBlockDots = [int][Math]::Max($partCodeSize.Height, $dateSize.Height) + $textPadDots
+$textBlockDots = [int][Math]::Ceiling($textLineHeight) + $textPadDots
 
 # Barcode takes most of the label (tall bars, scannable), text small at bottom.
 $drawBarHeight = [int][Math]::Max(40, $heightDots - 2 * $outerMarginYDots - $textBlockDots)
@@ -369,7 +383,7 @@ try {
     $graphics.FillRectangle($black, $x1, $barcodeY, [Math]::Max(1, $x2 - $x1), $drawBarHeight)
   }
 
-  # Keep both bottom labels inside the printed bars, inset from each corner.
+  # Keep bottom text inside the printed bars, inset from each corner.
   $barcodeLeft = $left + [int][Math]::Round($quietZoneModules * $effectiveModuleDots, [MidpointRounding]::AwayFromZero)
   $barcodeRight = $left + [int][Math]::Round(($quietZoneModules + $pattern.Length) * $effectiveModuleDots, [MidpointRounding]::AwayFromZero)
   $textInsetDots = 20
@@ -377,22 +391,30 @@ try {
   $textLeft = $barcodeLeft + $textInsetDots
   $textRight = $barcodeRight - $textInsetDots
   $partCodeWidth = [int][Math]::Ceiling($partCodeSize.Width)
-  $dateWidth = [int][Math]::Ceiling($dateSize.Width)
-  if (($textRight - $textLeft) -lt ($partCodeWidth + $dateWidth + $textGapDots)) {
+  if (-not $NoDate -and
+      ($textRight - $textLeft) -lt ($partCodeWidth + $dateWidth + $textGapDots)) {
     throw 'Customer part code and date do not fit within the barcode width with the required padding.'
   }
 
-  $partCodeRect = [System.Drawing.RectangleF]::new($textLeft, $codeTextY, $partCodeWidth, $textBlockDots)
-  $dateRect = [System.Drawing.RectangleF]::new($textRight - $dateWidth, $codeTextY, $dateWidth, $textBlockDots)
   $stringFormat = [System.Drawing.StringFormat]::new()
   $stringFormat.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
   try {
-    $stringFormat.Alignment = [System.Drawing.StringAlignment]::Near
+    if ($NoDate) {
+      $partCodeRect = [System.Drawing.RectangleF]::new($textLeft, $codeTextY, $textRight - $textLeft, $textBlockDots)
+      $stringFormat.Alignment = [System.Drawing.StringAlignment]::Center
+    }
+    else {
+      $partCodeRect = [System.Drawing.RectangleF]::new($textLeft, $codeTextY, $partCodeWidth, $textBlockDots)
+      $stringFormat.Alignment = [System.Drawing.StringAlignment]::Near
+    }
     $graphics.DrawString($partCodeText, $codeFont, $black, $partCodeRect, $stringFormat)
 
-    # Align the date to the inset at the opposite barcode edge.
-    $stringFormat.Alignment = [System.Drawing.StringAlignment]::Far
-    $graphics.DrawString($dateText, $codeFont, $black, $dateRect, $stringFormat)
+    if (-not $NoDate) {
+      # Align the date to the inset at the opposite barcode edge.
+      $dateRect = [System.Drawing.RectangleF]::new($textRight - $dateWidth, $codeTextY, $dateWidth, $textBlockDots)
+      $stringFormat.Alignment = [System.Drawing.StringAlignment]::Far
+      $graphics.DrawString($dateText, $codeFont, $black, $dateRect, $stringFormat)
+    }
   }
   finally {
     $stringFormat.Dispose()
